@@ -10,6 +10,8 @@
 //   "100644 hello.txt\0" followed by 32 raw bytes of SHA-256
 
 #include "tree.h"
+#include "index.h"
+#include "pes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,12 +89,10 @@ static int compare_tree_entries(const void *a, const void *b) {
 // Caller must free(*data_out).
 // Returns 0 on success, -1 on error.
 int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
-    // Estimate max size: (6 bytes mode + 1 byte space + 256 bytes name + 1 byte null + 32 bytes hash) per entry
     size_t max_size = tree->count * 296; 
     uint8_t *buffer = malloc(max_size);
     if (!buffer) return -1;
 
-    // Create a mutable copy to sort entries (Git requirement)
     Tree sorted_tree = *tree;
     qsort(sorted_tree.entries, sorted_tree.count, sizeof(TreeEntry), compare_tree_entries);
 
@@ -100,11 +100,9 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
     for (int i = 0; i < sorted_tree.count; i++) {
         const TreeEntry *entry = &sorted_tree.entries[i];
         
-        // Write mode and name (%o writes octal correctly for Git standards)
         int written = sprintf((char *)buffer + offset, "%o %s", entry->mode, entry->name);
-        offset += written + 1; // +1 to step over the null terminator written by sprintf
+        offset += written + 1;
         
-        // Write binary hash
         memcpy(buffer + offset, entry->hash.hash, HASH_SIZE);
         offset += HASH_SIZE;
     }
@@ -113,7 +111,6 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
     *len_out = offset;
     return 0;
 }
-
 // ─── TODO: Implement these ──────────────────────────────────────────────────
 
 // Build a tree hierarchy from the current index and write all tree
@@ -130,8 +127,65 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
 //
 // Returns 0 on success, -1 on error.
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Implement recursive tree building
-    // (See Lab Appendix for logical steps)
-    (void)id_out;
-    return -1;
+    Index index;
+    if (index_load(&index) != 0) return -1;
+
+    // 🚨 SAFETY: ensure index is valid
+    if (index.count <= 0 || index.count > MAX_INDEX_ENTRIES) {
+        printf("Invalid index\n");
+        return -1;
+    }
+
+    Tree tree;
+    memset(&tree, 0, sizeof(tree));
+
+    for (int i = 0; i < index.count; i++) {
+
+        // 🚨 bounds check
+        if (tree.count >= MAX_TREE_ENTRIES) break;
+
+        IndexEntry *e = &index.entries[i];
+
+        // 🚨 skip bad entries
+        if (strlen(e->path) == 0) continue;
+
+        TreeEntry *t = &tree.entries[tree.count];
+        memset(t, 0, sizeof(TreeEntry));
+
+        // SAFE COPY
+        snprintf(t->name, sizeof(t->name), "%s", e->path);
+
+        t->mode = e->mode;
+        t->hash = e->hash;
+
+        tree.count++;
+    }
+
+    // 🚨 ensure something exists
+    if (tree.count == 0) {
+        printf("Tree empty\n");
+        return -1;
+    }
+
+    void *data = NULL;
+    size_t len = 0;
+
+    if (tree_serialize(&tree, &data, &len) != 0) {
+        printf("serialize failed\n");
+        return -1;
+    }
+
+    if (!data || len == 0) {
+        printf("invalid tree data\n");
+        return -1;
+    }
+
+    if (object_write(OBJ_TREE, data, len, id_out) != 0) {
+        free(data);
+        printf("write failed\n");
+        return -1;
+    }
+
+    free(data);
+    return 0;
 }

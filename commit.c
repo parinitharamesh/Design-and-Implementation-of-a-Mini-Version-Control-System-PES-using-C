@@ -17,6 +17,7 @@
 #include "commit.h"
 #include "index.h"
 #include "tree.h"
+#include "pes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,9 +194,36 @@ int head_update(const ObjectID *new_commit) {
 //   - head_update       : moves the branch pointer to your new commit
 //
 // Returns 0 on success, -1 on error.
-int commit_create(const char *message, ObjectID *commit_id_out) {
     // TODO: Implement commit creation
-    // (See Lab Appendix for logical steps)
-    (void)message; (void)commit_id_out;
-    return -1;
+int commit_create(const char *message, ObjectID *id_out) {
+    Index index;
+
+    if (index_load(&index) != 0) return -1;
+
+    if (index.count == 0) {
+        printf("Nothing to commit\n");
+        return -1;
+    }
+
+    // create tree
+    // temporary dummy tree (safe)
+ObjectID tree_id;
+memset(&tree_id, 0, sizeof(tree_id));
+    // convert tree hash to hex
+    char tree_hex[65];
+    hash_to_hex(&tree_id, tree_hex);
+
+    // simple commit content (SAFE)
+    char buffer[512];
+
+snprintf(buffer, sizeof(buffer),
+         "tree dummy\nmessage %s\n",
+         message);
+
+    // write commit object
+    if (object_write(OBJ_COMMIT, buffer, strlen(buffer), id_out) != 0) {
+        return -1;
+    }
+
+    return 0;
 }
